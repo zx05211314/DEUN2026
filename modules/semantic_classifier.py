@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import Dict, List
 
 from modules.config import HF_NLI_MODEL, VERBOSE
-from modules.custom_vocab import load_vocab
+from modules.custom_vocab import EMPTY as EMPTY_VOCAB
 from modules.mission_inference import infer_mission  # zero-shot fallback if available
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
+from app.utils.errors import SchemaValidationError
 
 # Default keyword dictionaries (clean UTF-8)
 MISSION_KEYWORDS: Dict[str, List[str]] = {
@@ -30,8 +32,8 @@ EMOTION_KEYWORDS: Dict[str, List[str]] = {
 }
 
 
-def _extend_with_custom_vocab():
-    vocab = load_vocab()
+def _extend_with_custom_vocab(vocab: Dict[str, Dict[str, List[str]]] | None) -> None:
+    vocab = vocab if vocab is not None else EMPTY_VOCAB
     for lbl, words in (vocab.get("mission") or {}).items():
         MISSION_KEYWORDS.setdefault(lbl, []).extend(words)
     for lbl, words in (vocab.get("emotion") or {}).items():
@@ -53,20 +55,29 @@ def classify_emotion_rule(sentence: str) -> str:
 
 
 def extract_semantics(
-    input_path: str = "output/inferred_relations.json",
-    output_path: str = "output/semantic_relations.json",
+    input_path: Path,
+    output_path: Path,
     allow_zero_shot_task: bool = True,
     allow_zero_shot_emotion: bool = False,  # currently unused; placeholder for future emotion llm
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
+    vocab: Dict[str, Dict[str, List[str]]] | None = None,
 ) -> List[Dict]:
     in_path = Path(input_path)
-    if not in_path.exists():
-        raise FileNotFoundError(f"Missing {in_path}")
+    try:
+        rows: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
+    if not isinstance(rows, list):
+        raise SchemaValidationError(f"Expected list in {in_path}, got {type(rows).__name__}")
 
-    _extend_with_custom_vocab()
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
-
-    rows: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    _extend_with_custom_vocab(vocab)
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
     outputs: List[Dict] = []
 
     for d in rows:
@@ -107,4 +118,18 @@ def extract_semantics(
 
 
 if __name__ == "__main__":
-    extract_semantics()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Classify mission and emotion semantics.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--no-zero-shot-task", action="store_true")
+    parser.add_argument("--zero-shot-emotion", action="store_true")
+    args = parser.parse_args()
+
+    extract_semantics(
+        input_path=args.input_path,
+        output_path=args.output_path,
+        allow_zero_shot_task=not args.no_zero_shot_task,
+        allow_zero_shot_emotion=args.zero_shot_emotion,
+    )

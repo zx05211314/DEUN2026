@@ -9,19 +9,27 @@ from pathlib import Path
 from typing import Dict, List
 
 from modules.config import VERBOSE
+from app.utils.errors import SchemaValidationError
 
 
 def extract_inference_graph(
-    input_path: str = "output/inferred_relations.json",
-    output_path: str = "output/inference_graph.json",
-    node_csv: str = "output/inference_graph_nodes.csv",
-    edge_csv: str = "output/inference_graph_edges.csv",
+    input_path: Path,
+    output_path: Path,
+    node_csv: Path,
+    edge_csv: Path,
 ) -> Dict:
     in_path = Path(input_path)
-    if not in_path.exists():
-        raise FileNotFoundError(f"Missing {in_path}")
+    try:
+        data: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
+    if not isinstance(data, list):
+        raise SchemaValidationError(f"Expected list in {in_path}, got {type(data).__name__}")
 
-    data: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
     nodes: Dict[str, Dict] = {}
     edges: List[Dict] = []
 
@@ -83,17 +91,19 @@ def extract_inference_graph(
     return graph
 
 
-def export_nodes_edges_csv(graph: Dict, node_csv: str, edge_csv: str) -> None:
+def export_nodes_edges_csv(graph: Dict, node_csv: Path, edge_csv: Path) -> None:
     nodes = graph.get("nodes", [])
     edges = graph.get("edges", [])
 
-    Path(node_csv).parent.mkdir(exist_ok=True)
-    with open(node_csv, "w", newline="", encoding="utf-8") as f:
+    node_csv = Path(node_csv)
+    edge_csv = Path(edge_csv)
+    node_csv.parent.mkdir(parents=True, exist_ok=True)
+    with node_csv.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["id", "label", "type"])
         writer.writeheader()
         writer.writerows(nodes)
 
-    with open(edge_csv, "w", newline="", encoding="utf-8") as f:
+    with edge_csv.open("w", newline="", encoding="utf-8") as f:
         fieldnames = [
             "source",
             "target",
@@ -120,11 +130,20 @@ def main():
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
 
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build inference graph from inferred relations.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--node-csv", type=Path, required=True)
+    parser.add_argument("--edge-csv", type=Path, required=True)
+    args = parser.parse_args()
+
     extract_inference_graph(
-        input_path=str(ROOT / "output" / "inferred_relations.json"),
-        output_path=str(ROOT / "output" / "inference_graph.json"),
-        node_csv=str(ROOT / "output" / "inference_graph_nodes.csv"),
-        edge_csv=str(ROOT / "output" / "inference_graph_edges.csv"),
+        input_path=args.input_path,
+        output_path=args.output_path,
+        node_csv=args.node_csv,
+        edge_csv=args.edge_csv,
     )
 
 

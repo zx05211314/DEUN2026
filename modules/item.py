@@ -11,8 +11,9 @@ from typing import Dict, List, Sequence
 import jieba.posseg as pseg
 
 from modules.constants.zh_tokens import ACTION_VERBS, SUFFIX_WHITELIST
-from modules.custom_vocab import load_vocab
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from modules.custom_vocab import EMPTY as EMPTY_VOCAB
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
 
 # Basic keyword hints for item detection
 ITEM_KEYWORDS = ["能力", "技能", "道具", "裝備", "武器", "效果", "獲得", "發動", "使用", "卡牌", "卷軸", "藥", "劑", "模組"]
@@ -37,17 +38,6 @@ ATTRIBUTE_KEYWORDS = {
     "風": ["風", "颶"],
     "水": ["水", "浪", "潮"],
 }
-
-
-def _load_known_characters(output_dir: Path) -> List[str]:
-    path = output_dir / "characters.json"
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return [row.get("name", "") for row in data if row.get("name")]
-        except Exception:
-            return []
-    return []
 
 
 def _extract_candidates(sentence: str, wl_items: Sequence[str]) -> List[str]:
@@ -94,13 +84,17 @@ def _infer_attribute(name: str, sentence: str) -> str:
 
 
 def extract_items(
+    output_path: Path,
     chapter_sentences: Dict[str, List[str]] | None = None,
-    novel_path: str | None = None,
+    novel_path: Path | None = None,
     top_n: int = 50,
     max_samples_per_item: int = 5,
     limit_chapters: int | None = None,
     limit_sentences: int | None = None,
-    output_path: str = "output/items.json",
+    known_characters: Sequence[str] | None = None,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
+    vocab: Dict[str, Dict[str, List[str]]] | None = None,
 ) -> List[Dict[str, object]]:
     """
     Extract possible items/abilities from sentences.
@@ -109,14 +103,12 @@ def extract_items(
 
     if chapter_sentences is None:
         if novel_path is None:
-            from modules.config import NOVEL_PATH
+            raise ValueError("novel_path is required when chapter_sentences is not provided")
+        chapter_sentences = parse_novel(str(novel_path))
 
-            novel_path = NOVEL_PATH
-        chapter_sentences = parse_novel(novel_path)
-
-    wl_sets = as_sets(load_whitelist())
-    bl_sets = as_sets(load_blacklist())
-    vocab = load_vocab()
+    wl_sets = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl_sets = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
+    vocab = vocab if vocab is not None else EMPTY_VOCAB
     # allow custom action verbs expansion
     action_custom = []
     for arr in vocab.get("action", {}).values():
@@ -125,9 +117,9 @@ def extract_items(
     wl_items = list(wl_sets.get("items", set()))
     bl_items = list(bl_sets.get("items", set()))
 
-    output_dir = Path(output_path).parent
-    output_dir.mkdir(exist_ok=True)
-    known_chars = _load_known_characters(output_dir)
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    known_chars = list(known_characters or [])
 
     counter: Counter[str] = Counter()
     item_sentences: defaultdict[str, List[str]] = defaultdict(list)
@@ -181,9 +173,28 @@ def extract_items(
             }
         )
 
-    Path(output_path).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     return results
 
 
 if __name__ == "__main__":
-    extract_items()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Extract items from novel text.")
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--top-n", type=int, default=50)
+    parser.add_argument("--max-samples-per-item", type=int, default=5)
+    parser.add_argument("--limit-chapters", type=int, default=None)
+    parser.add_argument("--limit-sentences", type=int, default=None)
+    args = parser.parse_args()
+
+    extract_items(
+        chapter_sentences=None,
+        novel_path=args.novel_path,
+        top_n=args.top_n,
+        max_samples_per_item=args.max_samples_per_item,
+        limit_chapters=args.limit_chapters,
+        limit_sentences=args.limit_sentences,
+        output_path=args.output_path,
+    )

@@ -6,27 +6,33 @@ import json
 from pathlib import Path
 from typing import Dict, List
 
-ROOT = Path(__file__).resolve().parents[1]
-INPUT_DIR = ROOT / "input"
-INPUT_DIR.mkdir(exist_ok=True)
-VOCAB_PATH = INPUT_DIR / "vocab_overrides.json"
+from app.utils.errors import SchemaValidationError
 
 EMPTY = {"action": {}, "emotion": {}, "mission": {}}
 
 
-def load_vocab() -> Dict[str, Dict[str, List[str]]]:
-    if not VOCAB_PATH.exists():
+def load_vocab(path: Path | None) -> Dict[str, Dict[str, List[str]]]:
+    if path is None:
         return EMPTY.copy()
-    try:
-        data = json.loads(VOCAB_PATH.read_text(encoding="utf-8"))
-        out = {"action": {}, "emotion": {}, "mission": {}}
-        for key in out.keys():
-            section = data.get(key, {}) or {}
-            out[key] = {k: v for k, v in section.items() if isinstance(v, list)}
-        return out
-    except Exception:
-        return EMPTY.copy()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SchemaValidationError(f"vocab_overrides.json must be a dict: {path}")
+    out = {"action": {}, "emotion": {}, "mission": {}}
+    for key in out.keys():
+        section = data.get(key, {}) or {}
+        if not isinstance(section, dict):
+            raise SchemaValidationError(f"vocab_overrides.json[{key}] must be a dict: {path}")
+        cleaned: Dict[str, List[str]] = {}
+        for item_key, item_value in section.items():
+            if not isinstance(item_value, list):
+                raise SchemaValidationError(f"vocab_overrides.json[{key}][{item_key}] must be a list: {path}")
+            cleaned[item_key] = item_value
+        out[key] = cleaned
+    return out
 
 
-def save_vocab(vocab: Dict[str, Dict[str, List[str]]]) -> None:
-    VOCAB_PATH.write_text(json.dumps(vocab, ensure_ascii=False, indent=2), encoding="utf-8")
+def save_vocab(vocab: Dict[str, Dict[str, List[str]]], path: Path | None) -> None:
+    if path is None:
+        raise ValueError("path is required when saving vocab")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(vocab, ensure_ascii=False, indent=2), encoding="utf-8")

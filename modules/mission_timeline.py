@@ -13,14 +13,20 @@ import json
 from pathlib import Path
 from typing import List, Dict
 
+from app.utils.errors import SchemaValidationError
+
 
 def extract_mission_timeline(semantic_path: Path, output_path: Path) -> List[Dict[str, str]]:
-    if not semantic_path.exists():
-        return []
     try:
         data = json.loads(semantic_path.read_text(encoding="utf-8"))
-    except Exception:
-        return []
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {semantic_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {semantic_path}: {exc}") from exc
+    if not isinstance(data, list):
+        raise SchemaValidationError(f"Expected list in {semantic_path}, got {type(data).__name__}")
 
     timeline: List[Dict[str, str]] = []
     for row in data:
@@ -43,8 +49,12 @@ def extract_mission_timeline(semantic_path: Path, output_path: Path) -> List[Dic
 
 
 if __name__ == "__main__":
-    root = Path("output")
-    sem_path = root / "semantic_relations.json"
-    out_path = root / "mission_timeline.json"
-    tl = extract_mission_timeline(sem_path, out_path)
-    print(f"[mission_timeline] saved {len(tl)} rows -> {out_path}")
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build mission timeline from semantic relations.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    args = parser.parse_args()
+
+    tl = extract_mission_timeline(args.input_path, args.output_path)
+    print(f"[mission_timeline] saved {len(tl)} rows -> {args.output_path}")

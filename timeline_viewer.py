@@ -8,6 +8,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from app.utils import fs
+
 # Ensure imports work when running via `streamlit run timeline_viewer.py`.
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -43,7 +45,7 @@ def main() -> None:
     st.title("DEUN Timeline Viewer")
     st.caption("展示從小說萃取的事件時間軸（本地測試）")
 
-    if not TXT_PATH.exists():
+    if not fs.exists(TXT_PATH):
         st.error(f"找不到測試檔案：{TXT_PATH}")
         return
 

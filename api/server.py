@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
+from app.utils import fs
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT = ROOT / "output"
 
@@ -16,7 +17,7 @@ app = FastAPI(title="Novel Semantic API", version="1.0.0")
 
 
 def load_json(path: Path) -> Any:
-    if not path.exists():
+    if not fs.exists(path):
         return None
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -26,7 +27,9 @@ def book_dir(book: str) -> Path:
 
 
 def list_books() -> List[str]:
-    return sorted([p.name for p in OUTPUT_ROOT.iterdir() if p.is_dir() and (p / "semantic_relations.json").exists()])
+    return sorted(
+        [p.name for p in OUTPUT_ROOT.iterdir() if fs.is_dir(p) and fs.exists(p / "semantic_relations.json")]
+    )
 
 
 @app.get("/books")
@@ -36,7 +39,7 @@ def get_books():
 
 def ensure_book(book: str) -> Path:
     bdir = book_dir(book)
-    if not bdir.exists():
+    if not fs.exists(bdir):
         raise HTTPException(status_code=404, detail=f"Book '{book}' not found")
     return bdir
 

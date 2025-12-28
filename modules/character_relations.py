@@ -10,9 +10,10 @@ from typing import Dict, List, Sequence, Tuple
 
 import jieba.posseg as pseg
 
-from modules.config import MAX_CHAPTERS, MAX_SENTENCES, NOVEL_PATH, VERBOSE
+from modules.config import MAX_CHAPTERS, MAX_SENTENCES, VERBOSE
 from modules.constants.zh_tokens import ACTION_VERBS, CHARACTER_WHITELIST
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
 from modules.parser import parse_novel
 
 RELATION_RULES: Dict[str, Sequence[str]] = {
@@ -23,18 +24,6 @@ RELATION_RULES: Dict[str, Sequence[str]] = {
     "指令": ["命令", "指示", "派遣", "安排"],
     "通報": ["通知", "告知", "報告", "匯報"],
 }
-
-
-def _load_known_characters(output_dir: Path) -> List[str]:
-    char_path = output_dir / "characters.json"
-    if char_path.exists():
-        try:
-            data = json.loads(char_path.read_text(encoding="utf-8"))
-            names = [row.get("name", "") for row in data if row.get("name")]
-            return list(set(names + CHARACTER_WHITELIST))
-        except Exception:
-            return CHARACTER_WHITELIST
-    return CHARACTER_WHITELIST
 
 
 try:
@@ -69,10 +58,13 @@ def _classify_relation(sentence: str, clf=None, confidence_threshold: float = 0.
 
 
 def extract_character_relations(
-    novel_path: str | Path = NOVEL_PATH,
-    output_path: str = "output/character_relations.json",
+    novel_path: Path,
+    output_path: Path,
     limit_chapters: int | None = MAX_CHAPTERS,
     limit_sentences: int | None = MAX_SENTENCES,
+    known_characters: Sequence[str] | None = None,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
 ) -> List[Dict]:
     novel_path = Path(novel_path)
     chapters = parse_novel(str(novel_path))
@@ -84,11 +76,11 @@ def extract_character_relations(
             break
         limited[ch] = sentences if limit_sentences is None else sentences[:limit_sentences]
 
-    output_dir = Path(output_path).parent
-    output_dir.mkdir(exist_ok=True)
-    known_chars = _load_known_characters(output_dir)
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    known_chars = list(set((known_characters or []) + CHARACTER_WHITELIST))
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
     known_chars = list(set(known_chars).union(wl.get("characters", set())))
 
     clf = None
@@ -123,14 +115,28 @@ def extract_character_relations(
                     }
                 )
 
-    Path(output_path).write_text(json.dumps(relations, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_path.write_text(json.dumps(relations, ensure_ascii=False, indent=2), encoding="utf-8")
     if VERBOSE:
-        print(f"[character_relations] extracted {len(relations)} relations -> {output_path}")
+        print(f"[character_relations] extracted {len(relations)} relations -> {out_path}")
     return relations
 
 
 def __main__():  # noqa: D401 - entrypoint
-    extract_character_relations()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Extract character relations from a novel.")
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--limit-chapters", type=int, default=None)
+    parser.add_argument("--limit-sentences", type=int, default=None)
+    args = parser.parse_args()
+
+    extract_character_relations(
+        novel_path=args.novel_path,
+        output_path=args.output_path,
+        limit_chapters=args.limit_chapters,
+        limit_sentences=args.limit_sentences,
+    )
 
 
 if __name__ == "__main__":

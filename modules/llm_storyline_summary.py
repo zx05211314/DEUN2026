@@ -9,7 +9,8 @@ from typing import Dict, List, Tuple
 
 from modules.config import HF_NLI_MODEL, VERBOSE
 from modules.mission_inference import load_zero_shot_classifier
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
 
 
 def _collect_by_chapter(relations: List[Dict]) -> Dict[str, List[Dict]]:
@@ -42,17 +43,22 @@ def _simple_summary(chapter_data: List[Dict], clf=None) -> Tuple[str, List[str],
 
 
 def build_llm_storyline(
-    input_path: str = "output/relations_with_context.json",
-    output_path: str = "output/storyline_llm_summary.json",
+    input_path: Path,
+    output_path: Path,
     allow_zero_shot: bool = True,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
 ) -> Dict[str, Dict]:
     in_path = Path(input_path)
-    if not in_path.exists():
-        raise FileNotFoundError(f"Missing {in_path}")
-    relations = json.loads(in_path.read_text(encoding="utf-8"))
+    try:
+        relations = json.loads(in_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
 
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
 
     # filter blacklist
     filtered = []
@@ -81,4 +87,16 @@ def build_llm_storyline(
 
 
 if __name__ == "__main__":
-    build_llm_storyline()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build LLM storyline summary from relations.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--no-zero-shot", action="store_true")
+    args = parser.parse_args()
+
+    build_llm_storyline(
+        input_path=args.input_path,
+        output_path=args.output_path,
+        allow_zero_shot=not args.no_zero_shot,
+    )

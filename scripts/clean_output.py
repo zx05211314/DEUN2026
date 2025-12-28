@@ -1,60 +1,98 @@
 from __future__ import annotations
 
 import argparse
-import shutil
 from pathlib import Path
 
-# 根目錄 = scripts 上一層
+from app.utils import fs, resolver
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = ROOT_DIR / "output"
 
 
-def clean_book_output(book_name: str, *, recreate: bool = True) -> Path:
-    """
-    清空指定書名的輸出資料夾：
-    - 刪除 output/<book_name> 整個資料夾
-    - 視 recreate 參數決定是否重建空資料夾
-    回傳該書的資料夾路徑（重建後）
-    """
-    book_dir = OUTPUT_DIR / book_name
+def _wipe_legacy_json_files(book_dir: Path) -> None:
+    for path in book_dir.glob("*.json"):
+        try:
+            path.unlink()
+        except Exception as exc:
+            print(f"[clean_output] failed to remove {path}: {exc}")
 
-    if book_dir.exists():
-        shutil.rmtree(book_dir)
 
+def clean_book_output(
+    book_name: str,
+    *,
+    recreate: bool = True,
+    wipe_legacy: bool = False,
+    wipe_runs: bool = True,
+) -> Path:
+    """Clear run outputs for a book while keeping the book directory."""
+    book_dir = resolver.book_dir(OUTPUT_DIR, book_name)
+    if fs.exists(book_dir):
+        if wipe_runs:
+            resolver.wipe_book_runs(book_dir)
+            latest_path = resolver.latest_run_id_path(book_dir)
+            if latest_path.exists():
+                latest_path.unlink(missing_ok=True)
+        if wipe_legacy:
+            _wipe_legacy_json_files(book_dir)
     if recreate:
         book_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"[clean_output] 已清空輸出資料夾：{book_dir}")
+    print(f"[clean_output] cleaned: {book_dir}")
     return book_dir
 
 
-def clean_all_books() -> None:
-    """
-    一次清空 output/ 底下所有子資料夾（僅子資料夾，不刪掉 output/ 自己）。
-    """
-    if not OUTPUT_DIR.exists():
-        print(f"[clean_output] 找不到 output 目錄：{OUTPUT_DIR}")
+def clean_all_books(*, wipe_legacy: bool = False, wipe_runs: bool = True) -> None:
+    """Clear run outputs for all books under output/."""
+    if not fs.exists(OUTPUT_DIR):
+        print(f"[clean_output] missing output dir: {OUTPUT_DIR}")
         return
-
     for sub in OUTPUT_DIR.iterdir():
-        if sub.is_dir():
-            shutil.rmtree(sub)
-            print(f"[clean_output] 已刪除書目資料夾：{sub}")
+        if not fs.is_dir(sub):
+            continue
+        try:
+            if wipe_runs:
+                resolver.wipe_book_runs(sub)
+                latest_path = resolver.latest_run_id_path(sub)
+                if latest_path.exists():
+                    latest_path.unlink(missing_ok=True)
+            if wipe_legacy:
+                _wipe_legacy_json_files(sub)
+            print(f"[clean_output] cleaned: {sub}")
+        except Exception as exc:
+            print(f"[clean_output] skip locked book: {sub} ({exc})")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="清理小說分析輸出資料夾")
-    parser.add_argument("--book-name", type=str, help="要清理的書名（對應 output/<book-name>）")
-    parser.add_argument("--all-books", action="store_true", help="清空 output/ 底下所有書目的子資料夾")
-    parser.add_argument("--no-recreate", action="store_true", help="只刪不重建資料夾（僅在 --book-name 模式有效）")
+    parser = argparse.ArgumentParser(description="Clean output book directories.")
+    parser.add_argument("--book-name", type=str, help="Target book name (output/<book-name>)")
+    parser.add_argument("--all-books", action="store_true", help="Clean output runs for all books")
+    parser.add_argument("--wipe-legacy", action="store_true", help="Also remove root-level legacy JSON outputs")
+    parser.add_argument(
+        "--wipe-runs",
+        dest="wipe_runs",
+        action="store_true",
+        default=True,
+        help="Wipe run outputs (default)",
+    )
+    parser.add_argument(
+        "--no-wipe-runs",
+        dest="wipe_runs",
+        action="store_false",
+        help="Skip wiping run outputs",
+    )
+    parser.add_argument("--no-recreate", action="store_true", help="Do not recreate the book directory")
     args = parser.parse_args()
 
     if args.all_books:
-        clean_all_books()
+        clean_all_books(wipe_legacy=args.wipe_legacy, wipe_runs=args.wipe_runs)
     elif args.book_name:
-        clean_book_output(args.book_name, recreate=not args.no_recreate)
+        clean_book_output(
+            args.book_name,
+            recreate=not args.no_recreate,
+            wipe_legacy=args.wipe_legacy,
+            wipe_runs=args.wipe_runs,
+        )
     else:
-        parser.error("請指定 --book-name 或 --all-books 其一。")
+        parser.error("use --book-name or --all-books")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
   "characters": [
     "蘇曉"
   ],
-  "items": [],
+  "items": [
+    "test_listcache"
+  ],
   "time": []
 }

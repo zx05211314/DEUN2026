@@ -6,15 +6,21 @@ import json
 from pathlib import Path
 from typing import Dict, List, Sequence
 
-from transformers import pipeline
-
 from modules.config import HF_NLI_MODEL, VERBOSE
+from app.utils.errors import ModelUnavailableError, SchemaValidationError
+
+try:
+    from transformers import pipeline
+except Exception:  # noqa: BLE001
+    pipeline = None  # type: ignore
 
 # zero-shot labels for action type
 ACTION_LABELS: Sequence[str] = ["攻擊", "治療", "支援", "潛行", "控制", "逃生", "探索", "談判", "未知"]
 
 
 def _load_classifier(model_name: str = HF_NLI_MODEL):
+    if pipeline is None:
+        raise ModelUnavailableError("transformers pipeline is unavailable")
     try:
         clf = pipeline("zero-shot-classification", model=model_name)
         if VERBOSE:
@@ -22,21 +28,27 @@ def _load_classifier(model_name: str = HF_NLI_MODEL):
         return clf
     except Exception as e:  # noqa: BLE001
         if VERBOSE:
-            print(f"[hybrid] failed to load zero-shot model, fallback to rule only: {e}")
-        return None
+            print(f"[hybrid] failed to load zero-shot model: {e}")
+        raise ModelUnavailableError(f"zero-shot model load failed: {e}") from e
 
 
 def enrich_actions(
-    input_path: str = "output/inferred_relations.json",
-    output_path: str = "output/hybrid_relations.json",
+    input_path: Path,
+    output_path: Path,
     model_name: str = HF_NLI_MODEL,
     confidence_threshold: float = 0.5,
 ) -> List[Dict]:
     in_path = Path(input_path)
-    if not in_path.exists():
-        raise FileNotFoundError(f"Missing {in_path}")
-
-    data: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    try:
+        data: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
+    if not isinstance(data, list):
+        raise SchemaValidationError(f"Expected list in {in_path}, got {type(data).__name__}")
     clf = _load_classifier(model_name)
 
     for row in data:
@@ -50,7 +62,7 @@ def enrich_actions(
         sentence_parts.extend(row.get("context_before", []) or [])
         sentence_parts.extend(row.get("context_after", []) or [])
         text = " ".join(sentence_parts).strip()
-        if clf is None or not text:
+        if not text:
             row.setdefault("action_type", rule_label)
             continue
 
@@ -82,7 +94,21 @@ def enrich_actions(
 
 
 def __main__():  # noqa: D401 - entrypoint
-    enrich_actions()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Enrich inferred actions with zero-shot fallback.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--model-name", type=str, default=HF_NLI_MODEL)
+    parser.add_argument("--confidence-threshold", type=float, default=0.5)
+    args = parser.parse_args()
+
+    enrich_actions(
+        input_path=args.input_path,
+        output_path=args.output_path,
+        model_name=args.model_name,
+        confidence_threshold=args.confidence_threshold,
+    )
 
 
 if __name__ == "__main__":

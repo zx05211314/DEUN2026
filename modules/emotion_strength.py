@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from modules.config import HF_NLI_MODEL, VERBOSE
-from modules.custom_vocab import load_vocab
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from app.utils.errors import ModelUnavailableError, SchemaValidationError
+from modules.custom_vocab import EMPTY as EMPTY_VOCAB
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
 
 try:
     from transformers import pipeline
@@ -23,8 +25,8 @@ MEDIUM_MOD = ["有些", "有點", "有些許", "稍微"]
 WEAK_MOD = ["略", "稍"]
 
 
-def _extend_vocab():
-    vocab = load_vocab()
+def _extend_vocab(vocab: Dict[str, Dict[str, List[str]]] | None) -> None:
+    vocab = vocab if vocab is not None else EMPTY_VOCAB
     # 自訂 emotion 強度修飾詞
     mods = vocab.get("emotion") or {}
     STRONG_MOD.extend(mods.get("strong", []))
@@ -44,13 +46,13 @@ def _classify_rule(sentence: str) -> Tuple[str, float]:
 
 def _load_zero_shot():
     if pipeline is None:
-        return None
+        raise ModelUnavailableError("transformers pipeline is unavailable")
     try:
         return pipeline("zero-shot-classification", model=HF_NLI_MODEL)
     except Exception as e:  # noqa: BLE001
         if VERBOSE:
             print(f"[emotion_strength] zero-shot load failed: {e}")
-        return None
+        raise ModelUnavailableError(f"zero-shot model load failed: {e}") from e
 
 
 def _classify_llm(sentence: str, clf) -> Tuple[str, float]:
@@ -69,19 +71,28 @@ def _classify_llm(sentence: str, clf) -> Tuple[str, float]:
 
 
 def annotate_emotion_strength(
-    input_path: str = "output/semantic_relations.json",
-    output_path: str = "output/semantic_relations.json",
+    input_path: Path,
+    output_path: Path,
     allow_zero_shot_emotion_strength: bool = True,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
+    vocab: Dict[str, Dict[str, List[str]]] | None = None,
 ) -> List[Dict]:
     in_path = Path(input_path)
-    if not in_path.exists():
-        raise FileNotFoundError(f"Missing {in_path}")
+    try:
+        data: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
+    if not isinstance(data, list):
+        raise SchemaValidationError(f"Expected list in {in_path}, got {type(data).__name__}")
 
-    _extend_vocab()
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
-
-    data: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
+    _extend_vocab(vocab)
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
     clf = _load_zero_shot() if allow_zero_shot_emotion_strength else None
 
     out_rows: List[Dict] = []
@@ -114,4 +125,16 @@ def annotate_emotion_strength(
 
 
 if __name__ == "__main__":
-    annotate_emotion_strength()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Annotate emotion strength in semantic relations.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--no-zero-shot-emotion-strength", action="store_true")
+    args = parser.parse_args()
+
+    annotate_emotion_strength(
+        input_path=args.input_path,
+        output_path=args.output_path,
+        allow_zero_shot_emotion_strength=not args.no_zero_shot_emotion_strength,
+    )

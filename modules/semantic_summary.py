@@ -45,28 +45,40 @@ def annotate_low_confidence(semantic_data: List[Dict], threshold: float = 0.5) -
     return semantic_data
 
 
-def main(
-    input_path: str = "output/semantic_relations.json",
-    output_path: str = "output/speaker_summary.json",
+def write_summary(
+    input_path: Path,
+    output_path: Path,
     min_conf: float = 0.6,
     top_n: int = 5,
-):
+) -> None:
     in_path = Path(input_path)
-    if not in_path.exists():
-        print(f"[semantic_summary] missing {input_path}")
-        return
     try:
         data = json.loads(in_path.read_text(encoding="utf-8"))
-    except Exception as e:
-        print(f"[semantic_summary] failed to load {input_path}: {e}")
-        return
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
 
-    # annotate low confidence in-place (does not rewrite semantic file here)
     annotate_low_confidence(data)
     summary = summarize_by_speaker(data, min_conf=min_conf, top_n=top_n)
-    Path(output_path).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[semantic_summary] saved {len(summary)} speakers -> {output_path}")
+    out_path = Path(output_path)
+    out_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[semantic_summary] saved {len(summary)} speakers -> {out_path}")
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Summarize semantic relations by speaker.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--min-conf", type=float, default=0.6)
+    parser.add_argument("--top-n", type=int, default=5)
+    args = parser.parse_args()
+
+    write_summary(
+        input_path=args.input_path,
+        output_path=args.output_path,
+        min_conf=args.min_conf,
+        top_n=args.top_n,
+    )

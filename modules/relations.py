@@ -13,11 +13,13 @@ try:
 except Exception:  # noqa: BLE001
     pseg = None  # type: ignore
 
-from modules.config import MAX_CHAPTERS, MAX_SENTENCES, NOVEL_PATH, VERBOSE
+from modules.config import VERBOSE
 from modules.constants.zh_tokens import ACTION_VERBS
-from modules.custom_vocab import load_vocab
+from modules.custom_vocab import EMPTY as EMPTY_VOCAB
 from modules.parser import parse_novel
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
+from app.utils.errors import SchemaValidationError
 
 
 VERB_PATTERNS = [
@@ -27,8 +29,8 @@ VERB_PATTERNS = [
 ]
 
 
-def _extend_verbs(base: List[str]) -> List[str]:
-    vocab = load_vocab()
+def _extend_verbs(base: List[str], vocab: Dict[str, Dict[str, List[str]]] | None) -> List[str]:
+    vocab = vocab if vocab is not None else EMPTY_VOCAB
     extra = vocab.get("action") or {}
     for _, words in extra.items():
         base.extend(words)
@@ -37,15 +39,13 @@ def _extend_verbs(base: List[str]) -> List[str]:
 
 
 def _load_json_list(path: Path, key: str = "name") -> List[str]:
-    if not path.exists():
-        return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return [row.get(key, "") if isinstance(row, dict) else str(row) for row in data]
-    except Exception:  # noqa: BLE001
-        return []
-    return []
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {path}") from exc
+    if not isinstance(data, list):
+        raise SchemaValidationError(f"Expected list in {path}, got {type(data).__name__}")
+    return [row.get(key, "") if isinstance(row, dict) else str(row) for row in data]
 
 
 def _detect_verbs(sentence: str, verbs: Iterable[str]) -> List[str]:
@@ -74,10 +74,13 @@ def extract_relations(
     item_list: Sequence[str],
     character_list: Sequence[str],
     strict_mode: bool = False,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
+    vocab: Dict[str, Dict[str, List[str]]] | None = None,
 ) -> List[Dict]:
-    verbs = _extend_verbs(list(ACTION_VERBS))
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
+    verbs = _extend_verbs(list(ACTION_VERBS), vocab)
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
 
     item_set = {i for i in item_list if i}
     item_set |= wl.get("items", set())
@@ -122,29 +125,38 @@ def main():
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
 
-    novel_path = ROOT / NOVEL_PATH
-    chapters_full = parse_novel(str(novel_path))
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Extract character-item relations.")
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--items-path", type=Path, default=None)
+    parser.add_argument("--characters-path", type=Path, default=None)
+    parser.add_argument("--limit-chapters", type=int, default=None)
+    parser.add_argument("--limit-sentences", type=int, default=None)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+
+    chapters_full = parse_novel(str(args.novel_path))
 
     limited: Dict[str, List[str]] = {}
     for i, (k, v) in enumerate(chapters_full.items()):
-        if MAX_CHAPTERS is not None and i >= MAX_CHAPTERS:
+        if args.limit_chapters is not None and i >= args.limit_chapters:
             break
-        limited[k] = v if MAX_SENTENCES is None else v[:MAX_SENTENCES]
+        limited[k] = v if args.limit_sentences is None else v[: args.limit_sentences]
 
-    output_dir = ROOT / "output"
-    output_dir.mkdir(exist_ok=True)
-
-    characters = _load_json_list(output_dir / "characters.json", key="name")
-    items = _load_json_list(output_dir / "items.json", key="name")
+    characters = _load_json_list(args.characters_path, key="name") if args.characters_path else []
+    items = _load_json_list(args.items_path, key="name") if args.items_path else []
 
     relations = extract_relations(
         limited,
         item_list=items,
         character_list=characters,
-        strict_mode=False,
+        strict_mode=args.strict,
     )
 
-    out_path = output_dir / "relations.json"
+    out_path = Path(args.output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(relations, ensure_ascii=False, indent=2), encoding="utf-8")
     if VERBOSE:
         print(f"[relations] extracted {len(relations)} -> {out_path}")

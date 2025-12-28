@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from modules.config import MAX_CHAPTERS, MAX_SENTENCES, NOVEL_PATH, VERBOSE
+from modules.config import MAX_CHAPTERS, MAX_SENTENCES, VERBOSE
 from modules.constants.zh_tokens import (
     CHAPTER_PATTERN,
     CHARACTER_WHITELIST,
@@ -16,7 +17,8 @@ from modules.constants.zh_tokens import (
     TIME_STOPWORDS,
 )
 from modules.model_utils import get_ner_pipeline
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
 
 # Optional backends
 try:
@@ -200,9 +202,13 @@ def extract_events(chapter_sentences: Dict[str, List[str]]) -> List[Dict[str, st
     return events
 
 
-def extract_events_ner(chapter_sentences: Dict[str, List[str]]) -> List[Dict[str, str]]:
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
+def extract_events_ner(
+    chapter_sentences: Dict[str, List[str]],
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
+) -> List[Dict[str, str]]:
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
     wl_time = wl.get("time", set())
     bl_time = bl.get("time", set())
     wl_chars = wl.get("characters", set())
@@ -241,22 +247,36 @@ def extract_events_ner(chapter_sentences: Dict[str, List[str]]) -> List[Dict[str
 
 
 def build_timeline(
-    novel_path: str = NOVEL_PATH,
+    novel_path: Path,
     limit_chapters: Optional[int] = MAX_CHAPTERS,
     limit_sentences: Optional[int] = MAX_SENTENCES,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
 ) -> List[Dict[str, str]]:
     from modules.parser import parse_novel
 
-    chapters = parse_novel(novel_path)
+    chapters = parse_novel(str(novel_path))
     limited: Dict[str, List[str]] = {}
     for idx, (k, v) in enumerate(chapters.items()):
         if limit_chapters is not None and idx >= limit_chapters:
             break
         limited[k] = v if limit_sentences is None else v[:limit_sentences]
-    return extract_events_ner(limited)
+    return extract_events_ner(limited, whitelist=whitelist, blacklist=blacklist)
 
 
 if __name__ == "__main__":
-    timeline = build_timeline(novel_path=NOVEL_PATH, limit_chapters=MAX_CHAPTERS, limit_sentences=MAX_SENTENCES)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build timeline from a novel text.")
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--limit-chapters", type=int, default=None)
+    parser.add_argument("--limit-sentences", type=int, default=None)
+    args = parser.parse_args()
+
+    timeline = build_timeline(
+        novel_path=args.novel_path,
+        limit_chapters=args.limit_chapters,
+        limit_sentences=args.limit_sentences,
+    )
     if VERBOSE:
         print(timeline[:5])

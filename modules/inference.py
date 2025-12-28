@@ -1,11 +1,8 @@
 """Inference layer: classify action types with rule + optional zero-shot fallback.
 
-Input : output/relations_with_context.json
-Output: output/inferred_relations.json
-
 Features
-- Load whitelist / blacklist (input/whitelist.json / blacklist.json) to filter/force subjects & objects.
-- Load custom vocab (input/vocab_overrides.json) to extend action keywords.
+- Use optional whitelist / blacklist data to filter/force subjects & objects.
+- Use optional custom vocab overrides to extend action keywords.
 - Rule-based action classification; if still unknown, optional zero-shot (NLI) fallback.
 - Robust to malformed rows; missing values default to "未知".
 """
@@ -17,8 +14,10 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from modules.config import HF_NLI_MODEL, VERBOSE
-from modules.custom_vocab import load_vocab
-from modules.user_knowledge import as_sets, load_blacklist, load_whitelist
+from app.utils.errors import ModelUnavailableError, SchemaValidationError
+from modules.custom_vocab import EMPTY as EMPTY_VOCAB
+from modules.user_knowledge import EMPTY as EMPTY_KNOWLEDGE
+from modules.user_knowledge import as_sets
 
 try:
     from transformers import pipeline
@@ -40,21 +39,21 @@ ACTION_KEYWORDS: Dict[str, List[str]] = {
 }
 
 
-def _extend_with_custom_vocab():
-    vocab = load_vocab()
+def _extend_with_custom_vocab(vocab: Dict[str, Dict[str, List[str]]] | None) -> None:
+    vocab = vocab if vocab is not None else EMPTY_VOCAB
     for lbl, words in (vocab.get("action") or {}).items():
         ACTION_KEYWORDS.setdefault(lbl, []).extend(words)
 
 
 def _load_llm_classifier():
     if pipeline is None:
-        return None
+        raise ModelUnavailableError("transformers pipeline is unavailable")
     try:
         return pipeline("zero-shot-classification", model=HF_NLI_MODEL)
     except Exception as e:  # noqa: BLE001
         if VERBOSE:
             print(f"[inference] zero-shot classifier load failed: {e}")
-        return None
+        raise ModelUnavailableError(f"zero-shot model load failed: {e}") from e
 
 
 def classify_rule(sentence: str) -> Tuple[str, float]:
@@ -97,22 +96,28 @@ def _apply_knowledge_filter(subject: str, obj: str, wl: Dict[str, set], bl: Dict
 
 
 def extract_inferences(
-    input_path: str = "output/relations_with_context.json",
-    output_path: str = "output/inferred_relations.json",
+    input_path: Path,
+    output_path: Path,
     allow_zero_shot_action: bool = True,
+    whitelist: Dict[str, List[str]] | None = None,
+    blacklist: Dict[str, List[str]] | None = None,
+    vocab: Dict[str, Dict[str, List[str]]] | None = None,
 ) -> List[Dict]:
     in_path = Path(input_path)
-    if not in_path.exists():
-        raise FileNotFoundError(f"Missing {in_path}")
-
-    _extend_with_custom_vocab()
-    wl = as_sets(load_whitelist())
-    bl = as_sets(load_blacklist())
-
     try:
         rows: List[Dict] = json.loads(in_path.read_text(encoding="utf-8"))
-    except Exception as e:
-        raise RuntimeError(f"Failed to load {in_path}: {e}") from e
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {in_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {in_path}: {exc}") from exc
+    if not isinstance(rows, list):
+        raise SchemaValidationError(f"Expected list in {in_path}, got {type(rows).__name__}")
+
+    _extend_with_custom_vocab(vocab)
+    wl = as_sets(whitelist if whitelist is not None else EMPTY_KNOWLEDGE)
+    bl = as_sets(blacklist if blacklist is not None else EMPTY_KNOWLEDGE)
 
     clf = _load_llm_classifier() if allow_zero_shot_action else None
 
@@ -171,4 +176,16 @@ def extract_inferences(
 
 
 if __name__ == "__main__":
-    extract_inferences()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Infer action types from relations.")
+    parser.add_argument("--input-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--no-zero-shot-action", action="store_true")
+    args = parser.parse_args()
+
+    extract_inferences(
+        input_path=args.input_path,
+        output_path=args.output_path,
+        allow_zero_shot_action=not args.no_zero_shot_action,
+    )

@@ -139,24 +139,37 @@ def extract_characters(
 
 
 if __name__ == "__main__":
+    import argparse
+
     ROOT = Path(__file__).resolve().parents[1]
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
 
     from modules.parser import parse_novel
 
-    chapters_full = parse_novel(str(ROOT / "小說資料" / "輪迴樂園.txt"))
-    # Limit for quick smoke test to avoid long HF NER runs on full text.
+    parser = argparse.ArgumentParser(description="Extract character list from a novel text file.")
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--top-n", type=int, default=50)
+    parser.add_argument("--max-samples", type=int, default=5)
+    parser.add_argument("--max-chapters", type=int, default=None)
+    parser.add_argument("--max-sentences", type=int, default=None)
+    args = parser.parse_args()
+
+    chapters_full = parse_novel(str(args.novel_path))
     limited: Dict[str, List[str]] = {}
     for i, (k, v) in enumerate(chapters_full.items()):
-        if i >= 2:  # only first 2 chapters for test
+        if args.max_chapters is not None and i >= args.max_chapters:
             break
-        limited[k] = v[:200]  # cap sentences per chapter
+        limited[k] = v[: args.max_sentences] if args.max_sentences is not None else v
 
-    characters = extract_characters(limited, top_n=20, max_samples_per_character=3)
+    characters = extract_characters(
+        limited,
+        top_n=args.top_n,
+        max_samples_per_character=args.max_samples,
+    )
 
-    output_dir = ROOT / "output"
-    output_dir.mkdir(exist_ok=True)
-    out_path = output_dir / "characters.json"
+    out_path = Path(args.output_path)
+    out_path.parent.mkdir(exist_ok=True, parents=True)
     out_path.write_text(json.dumps(characters, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Saved top {len(characters)} characters to {out_path}")

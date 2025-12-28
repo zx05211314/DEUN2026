@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Dict, List
 
-from modules.config import MAX_CHAPTERS, MAX_SENTENCES, NOVEL_PATH, VERBOSE
+from modules.config import MAX_CHAPTERS, MAX_SENTENCES, VERBOSE
 from modules.parser import parse_novel
 
 
@@ -17,12 +17,12 @@ def summarize_chapter(sentences: List[str], max_sentences: int = 3) -> str:
 
 
 def build_story_summary(
-    novel_path: str = NOVEL_PATH,
+    novel_path: Path,
+    output_path: Path,
     limit_chapters: int | None = MAX_CHAPTERS,
     limit_sentences: int | None = MAX_SENTENCES,
-    output_path: str = "output/storyline_summary.json",
 ) -> Dict[str, str]:
-    chapters = parse_novel(novel_path)
+    chapters = parse_novel(str(novel_path))
     out: Dict[str, str] = {}
     for idx, (ch, sents) in enumerate(chapters.items()):
         if limit_chapters is not None and idx >= limit_chapters:
@@ -39,4 +39,18 @@ def build_story_summary(
 
 
 if __name__ == "__main__":
-    build_story_summary()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate storyline summary per chapter.")
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--limit-chapters", type=int, default=None)
+    parser.add_argument("--limit-sentences", type=int, default=None)
+    args = parser.parse_args()
+
+    build_story_summary(
+        novel_path=args.novel_path,
+        limit_chapters=args.limit_chapters,
+        limit_sentences=args.limit_sentences,
+        output_path=args.output_path,
+    )

@@ -1,0 +1,12 @@
+streamlit
+streamlit-plotly-events
+pandas
+plotly
+networkx
+fastapi
+uvicorn[standard]
+scikit-learn
+matplotlib
+jieba
+transformers
+torch

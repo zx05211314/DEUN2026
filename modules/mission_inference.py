@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import List, Tuple
 
 from modules.config import HF_NLI_MODEL, VERBOSE
+from app.utils.errors import ModelUnavailableError
 
 try:
     from transformers import pipeline
@@ -25,13 +26,13 @@ def load_zero_shot_classifier(model_name: str = HF_NLI_MODEL):
     if pipeline is None:
         if VERBOSE:
             print("[mission_inference] transformers not available.")
-        return None
+        raise ModelUnavailableError("transformers pipeline is unavailable")
     try:
         _clf = pipeline("zero-shot-classification", model=model_name)
     except Exception as e:  # noqa: BLE001
         if VERBOSE:
             print(f"[mission_inference] failed to load model {model_name}: {e}")
-        _clf = None
+        raise ModelUnavailableError(f"zero-shot model load failed: {e}") from e
     return _clf
 
 
@@ -41,8 +42,6 @@ def infer_mission(sentence: str, labels: List[str] | None = None, model_name: st
         return "未知", 0.0
     labels = labels or DEFAULT_LABELS
     clf = load_zero_shot_classifier(model_name=model_name)
-    if clf is None:
-        return "未知", 0.0
     try:
         result = clf(sentence, labels)
         if not result or not result.get("labels"):

@@ -33,33 +33,41 @@ def enrich_with_context(relations: List[Dict], chapter_sentences: Dict[str, List
 
 
 def main():
-    """Standalone runner: load output/relations.json, parse novel, save relations_with_context.json."""
+    """Standalone runner for context enrichment."""
     ROOT = Path(__file__).resolve().parents[1]
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from modules.config import NOVEL_PATH, MAX_CHAPTERS, MAX_SENTENCES
     from modules.parser import parse_novel
 
-    rel_path = ROOT / "output" / "relations.json"
-    if not rel_path.exists():
-        print(f"Missing {rel_path}, please run modules.relations first.")
-        return
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Enrich relations with surrounding context.")
+    parser.add_argument("--relations-path", type=Path, required=True)
+    parser.add_argument("--novel-path", type=Path, required=True)
+    parser.add_argument("--output-path", type=Path, required=True)
+    parser.add_argument("--window-size", type=int, default=1)
+    parser.add_argument("--limit-chapters", type=int, default=None)
+    parser.add_argument("--limit-sentences", type=int, default=None)
+    args = parser.parse_args()
+
+    rel_path = Path(args.relations_path)
     try:
         relations = json.loads(rel_path.read_text(encoding="utf-8"))
-    except Exception:
-        print(f"Failed to load {rel_path}")
-        return
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing artifact: {rel_path}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Failed to load {rel_path}: {exc}") from exc
 
-    chapters_full = parse_novel(str(ROOT / NOVEL_PATH))
+    chapters_full = parse_novel(str(args.novel_path))
     limited: Dict[str, List[str]] = {}
     for idx, (k, v) in enumerate(chapters_full.items()):
-        if MAX_CHAPTERS is not None and idx >= MAX_CHAPTERS:
+        if args.limit_chapters is not None and idx >= args.limit_chapters:
             break
-        limited[k] = v if MAX_SENTENCES is None else v[:MAX_SENTENCES]
+        limited[k] = v if args.limit_sentences is None else v[: args.limit_sentences]
 
-    enriched = enrich_with_context(relations, limited, window_size=1)
+    enriched = enrich_with_context(relations, limited, window_size=args.window_size)
 
-    out_path = ROOT / "output" / "relations_with_context.json"
+    out_path = Path(args.output_path)
     out_path.write_text(json.dumps(enriched, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Saved {len(enriched)} enriched relations to {out_path}")
 

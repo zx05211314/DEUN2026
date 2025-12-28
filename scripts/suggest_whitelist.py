@@ -9,12 +9,14 @@ from typing import Iterable
 import jieba.posseg as pseg
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from app.utils import fs, resolver
+
 INPUT_ROOT = Path("input")
 OUTPUT_ROOT = Path("output")
 
 
 def load_json(path: Path):
-    if not path.exists():
+    if not fs.exists(path):
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -100,12 +102,20 @@ def main():
     parser.add_argument("--book-name", required=True, help="對應 output/<book-name>")
     args = parser.parse_args()
 
-    book_dir = OUTPUT_ROOT / args.book_name
-    if not book_dir.exists():
-        print(f"[suggest] missing {book_dir}")
+    book_root = resolver.book_dir(OUTPUT_ROOT, args.book_name)
+    if not fs.exists(book_root):
+        print(f"[suggest] missing {book_root}")
         return
-    result = suggest_for_book(book_dir)
-    out_path = book_dir / "suggested_whitelist.json"
+    resolved = resolver.choose_run(book_root, prefer="default")
+    if resolved.mode == "runs" and resolved.run_id:
+        artifacts_dir = resolver.run_artifacts_dir(book_root, resolved.run_id)
+    else:
+        artifacts_dir = book_root
+    if not fs.exists(artifacts_dir):
+        print(f"[suggest] missing {artifacts_dir}")
+        return
+    result = suggest_for_book(artifacts_dir)
+    out_path = artifacts_dir / "suggested_whitelist.json"
     save_json(out_path, result)
     print(f"[suggest] saved -> {out_path}")
 

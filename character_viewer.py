@@ -9,6 +9,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from app.utils import fs
+
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -37,7 +39,7 @@ def main() -> None:
     st.title("DEUN 角色圖鑑")
     st.caption("檢視 output/characters.json 產出的角色資料")
 
-    if not OUTPUT_PATH.exists():
+    if not fs.exists(OUTPUT_PATH):
         st.error(f"找不到檔案：{OUTPUT_PATH}\n請先執行 `python -Xutf8 -m modules.character` 生成角色資料。")
         return
 

@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 
+from app.utils import fs, resolver
+
 
 REQUIRED = [
     "items.json",
@@ -19,14 +21,19 @@ def main():
     parser.add_argument("--book-name", required=True, help="Book/output subdir name")
     args = parser.parse_args()
 
-    base = Path("output") / args.book_name
+    book_root = resolver.book_dir(Path("output"), args.book_name)
+    resolved = resolver.choose_run(book_root, prefer="default")
+    if resolved.mode == "runs" and resolved.run_id:
+        base = resolver.run_artifacts_dir(book_root, resolved.run_id)
+    else:
+        base = book_root
     missing = []
     warn = []
     for fname in REQUIRED:
-        if not (base / fname).exists():
+        if not fs.exists(base / fname):
             missing.append(fname)
     for fname in OPTIONAL_WARN:
-        if not (base / fname).exists():
+        if not fs.exists(base / fname):
             warn.append(fname)
 
     if missing:
